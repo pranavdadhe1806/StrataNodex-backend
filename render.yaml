@@ -19,11 +19,6 @@ services:
         value: 3000
       - key: NODE_ENV
         value: production
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: stratanodex-redis
-          property: connectionString
       # ── CORS: comma-separated (no spaces). Include all origins that call the API.
       # Production: https://stratanodex.online,https://www.stratanodex.online,https://app.stratanodex.online
       - key: ALLOWED_ORIGINS
@@ -43,11 +38,3 @@ services:
         sync: false
       - key: BREVO_SENDER_EMAIL
         sync: false
-
-  # ─── Redis Service ───────────────────────────────────────────────────────
-  - type: redis
-    name: stratanodex-redis
-    region: singapore
-    plan: free
-    maxmemoryPolicy: allkeys-lru
-    ipAllowList: []

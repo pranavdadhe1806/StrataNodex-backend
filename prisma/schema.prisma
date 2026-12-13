@@ -2,7 +2,8 @@
 // Architecture Overview:
 // - Database: PostgreSQL
 // - Provider: @prisma/adapter-pg (Prisma 7 driver adapter)
-// - Primary Hierarchy: User -> Folder -> List -> Node -> Child Node (Arbitrary Depth)
+// - Organization: 4 Bounded Functional Domains (Identity & Auth, Workspace Hierarchy, Analytics, AI)
+// - Hierarchy: User -> Folder -> List -> Node -> Child Node (Arbitrary Recursive Depth)
 // - System Containers: Automated "Daily Tasks" folder (position: -1) & "Daily Task List"
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -14,9 +15,14 @@ datasource db {
   provider = "postgresql"
 }
 
-// ─── User & Identity ──────────────────────────────────────────────────────────
+// =============================================================================
+// DOMAIN 1: IDENTITY, AUTHENTICATION & ACCESS CONTROL
+// =============================================================================
+// Handles user registration, credentials, multi-factor authentication (2FA),
+// one-time passwords (OTP), notification preferences, and CLI login sessions.
+
 /// Represents an account in StrataNodex.
-/// Owns all folders, tags, scores, OTP codes, subscriptions, and AI sessions.
+/// Root identity owning all folders, tags, scores, OTP codes, and AI sessions.
 model User {
   /// Unique identifier (CUID)
   id               String           @id @default(cuid())
@@ -68,17 +74,67 @@ model User {
   /// Expiry timestamp for the active telegramLinkCode
   telegramLinkExpiry DateTime?
 
+  // Relations
   folders      Folder[]
   tags         Tag[]
   dailyScores  DailyScore[]
   otpCodes     OtpCode[]
-  subscription Subscription?
-  payments     Payment[]
   aiUsage      AiUsage[]
   aiSessions   AiSession[]
 }
 
-// ─── Folders ──────────────────────────────────────────────────────────────────
+/// Bcrypt-hashed one-time passwords for email/phone verification, 2FA, and password reset.
+model OtpCode {
+  id        String     @id @default(cuid())
+  userId    String
+  code      String // bcrypt-hashed OTP — never store plain text
+  type      OtpType
+  channel   OtpChannel
+  expiresAt DateTime
+  usedAt    DateTime? // set when consumed — prevents reuse
+  createdAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Short-lived 10-minute session bridge for CLI browser login handoff.
+model CliSession {
+  id        String    @id @default(cuid())
+  code      String    @unique  // random 32-char hex — what the CLI polls with
+  token     String?            // JWT — null until user completes login on website
+  expiresAt DateTime           // 10 minutes from creation
+  usedAt    DateTime?          // set when CLI claims the token — prevents reuse
+  createdAt DateTime  @default(now())
+}
+
+/// Supported Two-Factor Authentication channels
+enum TwoFactorMethod {
+  EMAIL // OTP via email
+  SMS // OTP via SMS
+  TOTP // authenticator app (Google Authenticator, Authy)
+}
+
+/// Purpose categories for One-Time Password generation
+enum OtpType {
+  VERIFY_EMAIL // sent after registration to confirm email
+  VERIFY_PHONE // sent after adding phone to confirm ownership
+  TWO_FACTOR // sent at login when 2FA is active
+  PASSWORD_RESET // sent to allow password reset without login
+}
+
+/// Delivery channel for OTP codes
+enum OtpChannel {
+  EMAIL
+  SMS
+}
+
+// =============================================================================
+// DOMAIN 2: CORE WORKSPACE HIERARCHY & TASK ENGINE
+// =============================================================================
+// The central relational hierarchy of StrataNodex:
+// User -> Folder -> List -> Node -> Child Nodes (Infinite recursive tree).
+// Also manages tagging metadata and many-to-many tag associations.
+
 /// High-level container grouping lists. Position -1 is reserved for the system Daily Tasks folder.
 model Folder {
   id        String   @id @default(cuid())
@@ -177,7 +233,25 @@ model NodeTag {
   @@id([nodeId, tagId])
 }
 
-// ─── Daily Scores ─────────────────────────────────────────────────────────────
+/// Lifecycle states for a Node task
+enum NodeStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+/// Priority weighting for task scheduling and visual badges
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+// =============================================================================
+// DOMAIN 3: GAMIFICATION & ANALYTICS
+// =============================================================================
+// Calculates and archives historical productivity metrics based on completed tasks.
+
 /// Immutable daily productivity score snapshot for a user/list on a specific date ("YYYY-MM-DD").
 /// Scoring formula: >=90% -> +3, 60-89% -> +2, 30-59% -> +1, 1-29% -> 0, 0% -> -1
 model DailyScore {
@@ -196,21 +270,12 @@ model DailyScore {
   @@unique([userId, listId, date])
 }
 
-/// Lifecycle states for a Node task
-enum NodeStatus {
-  TODO
-  IN_PROGRESS
-  DONE
-}
+// =============================================================================
+// DOMAIN 4: AI ASSISTANT & CHAT COPILOT
+// =============================================================================
+// Google Gemini integration for conversational task creation, breakdowns, and planning.
+// Tracks daily usage rate-limits and persists multi-turn chat message threads.
 
-/// Priority weighting for task scheduling and visual badges
-enum Priority {
-  LOW
-  MEDIUM
-  HIGH
-}
-
-// ─── AI Usage (rate limiting) ────────────────────────────────────────────────
 /// Tracks daily Google Gemini AI requests per user (default: 20 requests/day, resets midnight IST).
 model AiUsage {
   id        String   @id @default(cuid())
@@ -225,130 +290,6 @@ model AiUsage {
   @@unique([userId, date])
 }
 
-// ─── Auth / OTP ──────────────────────────────────────────────────────────────
-/// Bcrypt-hashed one-time passwords for email/phone verification, 2FA, and password reset.
-model OtpCode {
-  id        String     @id @default(cuid())
-  userId    String
-  code      String // bcrypt-hashed OTP — never store plain text
-  type      OtpType
-  channel   OtpChannel
-  expiresAt DateTime
-  usedAt    DateTime? // set when consumed — prevents reuse
-  createdAt DateTime   @default(now())
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-}
-
-// ─── CLI Browser Login Session ────────────────────────────────────────────────
-/// Short-lived 10-minute session bridge for CLI browser login handoff.
-model CliSession {
-  id        String    @id @default(cuid())
-  code      String    @unique  // random 32-char hex — what the CLI polls with
-  token     String?            // JWT — null until user completes login on website
-  expiresAt DateTime           // 10 minutes from creation
-  usedAt    DateTime?          // set when CLI claims the token — prevents reuse
-  createdAt DateTime  @default(now())
-}
-
-/// Purpose categories for One-Time Password generation
-enum OtpType {
-  VERIFY_EMAIL // sent after registration to confirm email
-  VERIFY_PHONE // sent after adding phone to confirm ownership
-  TWO_FACTOR // sent at login when 2FA is active
-  PASSWORD_RESET // sent to allow password reset without login
-}
-
-/// Delivery channel for OTP codes
-enum OtpChannel {
-  EMAIL
-  SMS
-}
-
-/// Supported Two-Factor Authentication channels
-enum TwoFactorMethod {
-  EMAIL // OTP via email
-  SMS // OTP via SMS
-  TOTP // authenticator app (Google Authenticator, Authy)
-}
-
-// ─── Payments ────────────────────────────────────────────────────────────────
-/// Tier definition for product subscriptions (e.g. "Free", "Pro", "Team").
-model Plan {
-  id        String       @id @default(cuid())
-  name      String       @unique // "Free", "Pro", "Team"
-  price     Float // monthly price in base currency unit
-  currency  String       @default("USD")
-  interval  PlanInterval @default(MONTHLY)
-  features  Json // flexible feature flags e.g. {"maxLists": 10}
-  isActive  Boolean      @default(true)
-  createdAt DateTime     @default(now())
-
-  subscriptions Subscription[]
-}
-
-/// Active user subscription record linking User to Plan.
-model Subscription {
-  id                 String             @id @default(cuid())
-  userId             String             @unique // one active plan per user
-  planId             String
-  status             SubscriptionStatus @default(ACTIVE)
-  currentPeriodStart DateTime
-  currentPeriodEnd   DateTime
-  cancelAtPeriodEnd  Boolean            @default(false)
-  gatewayCustomerId  String? // e.g. Stripe customer ID — cus_xxx
-  gatewaySubId       String? // e.g. Stripe subscription ID — sub_xxx
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
-
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  plan     Plan      @relation(fields: [planId], references: [id])
-  payments Payment[]
-}
-
-/// Historical payment transaction records.
-model Payment {
-  id               String        @id @default(cuid())
-  userId           String
-  subscriptionId   String?
-  amount           Float
-  currency         String        @default("USD")
-  status           PaymentStatus @default(PENDING)
-  gateway          String // "stripe" | "razorpay" | "paypal"
-  gatewayPaymentId String? // e.g. Stripe PaymentIntent ID — pi_xxx
-  gatewayOrderId   String? // e.g. Razorpay order ID — order_xxx
-  invoiceUrl       String? // link to downloadable invoice PDF
-  paidAt           DateTime?
-  createdAt        DateTime      @default(now())
-
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
-}
-
-/// Subscription billing intervals
-enum PlanInterval {
-  MONTHLY
-  YEARLY
-}
-
-/// SaaS subscription statuses
-enum SubscriptionStatus {
-  TRIALING // free trial period
-  ACTIVE // paid and current
-  PAST_DUE // payment failed but grace period active
-  CANCELLED // user cancelled — access until period end
-  EXPIRED // period ended with no renewal
-}
-
-/// Transaction payment states
-enum PaymentStatus {
-  PENDING // payment initiated but not confirmed
-  PAID // successfully charged
-  FAILED // gateway returned failure
-  REFUNDED // full or partial refund issued
-}
-
-// ─── AI Chat Sessions ─────────────────────────────────────────────────────────
 /// AI conversation session container for Google Gemini task assistant.
 model AiSession {
   id        String      @id @default(cuid())

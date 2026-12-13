@@ -54,7 +54,6 @@ jobs:
           docker run -d --name test-api \
             -e DATABASE_URL=postgresql://test \
             -e JWT_SECRET=test_secret \
-            -e REDIS_URL=redis://localhost:6379 \
             stratanodex-backend:test
           sleep 5
           docker logs test-api

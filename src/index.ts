@@ -1,7 +1,6 @@
 import app from './app'
 import { env } from './config/env'
-import './jobs/reminder.job'
-import './jobs/rollover.job'
+import './jobs/cleanup.job'
 import './services/telegramBot'
 import './jobs/dailyNotification.job'
 

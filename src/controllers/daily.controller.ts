@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
 import * as dailyService from '../services/daily.service'
-import { rolloverQueue } from '../jobs/queue'
+import { computeAndStoreDailyScore } from '../services/score.service'
 
 /**
  * GET /api/daily/list
@@ -71,17 +71,13 @@ export const getOverdue = async (req: Request, res: Response, next: NextFunction
 /**
  * POST /api/daily/compute
  * Body: { date: 'YYYY-MM-DD', listId?: string }
- * Enqueues a rollover job — processed asynchronously by rolloverWorker.
+ * Computes and stores the score for that date. Returns 409 if one already exists.
  */
 export const computeScore = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const { date, listId } = req.body as { date: string; listId?: string }
-    const job = await rolloverQueue.add('rollover', {
-      userId: req.user!.id,
-      date,
-      listId,
-    })
-    res.status(202).json({ message: 'Score computation queued', jobId: job.id })
+    const score = await computeAndStoreDailyScore(req.user!.id, date, listId)
+    res.status(201).json(score)
   } catch (err) {
     next(err)
   }

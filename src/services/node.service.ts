@@ -1,6 +1,5 @@
 import prisma from '../config/prisma'
 import { CreateNodeInput, UpdateNodeInput } from '../schemas/node.schema'
-import { reminderQueue } from '../jobs/queue'
 import { addToDaily, getOrCreateDailyList } from './daily.service'
 
 // ─── Auto-sync helper ─────────────────────────────────────────────────────────
@@ -100,17 +99,6 @@ export const createNode = async (userId: string, input: CreateNodeInput) => {
     include: nodeInclude,
   })
 
-  if (reminderAt) {
-    const delay = new Date(reminderAt).getTime() - Date.now()
-    if (delay > 0) {
-      await reminderQueue.add(
-        'reminder',
-        { nodeId: node.id, userId },
-        { delay, jobId: `reminder-${node.id}` },
-      )
-    }
-  }
-
   // Auto-add to daily if startAt is today
   void maybeSyncToDaily(userId, node.id, node.startAt)
 
@@ -136,17 +124,6 @@ export const createSubNode = async (userId: string, parentId: string, input: Omi
     },
     include: nodeInclude,
   })
-
-  if (reminderAt) {
-    const delay = new Date(reminderAt).getTime() - Date.now()
-    if (delay > 0) {
-      await reminderQueue.add(
-        'reminder',
-        { nodeId: node.id, userId },
-        { delay, jobId: `reminder-${node.id}` },
-      )
-    }
-  }
 
   // Auto-add to daily if startAt is today
   void maybeSyncToDaily(userId, node.id, node.startAt)
@@ -196,17 +173,6 @@ export const updateNode = async (userId: string, nodeId: string, input: UpdateNo
       where: { sourceNodeId: nodeId },
       data: { status: input.status },
     })
-  }
-
-  if (reminderAt) {
-    const delay = new Date(reminderAt).getTime() - Date.now()
-    if (delay > 0) {
-      await reminderQueue.add(
-        'reminder',
-        { nodeId, userId },
-        { delay, jobId: `reminder-${nodeId}` },
-      )
-    }
   }
 
   // Auto-add to daily if startAt is set to today
